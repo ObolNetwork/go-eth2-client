@@ -40,6 +40,11 @@ const (
 	DataVersionFulu
 	// DataVersionGloas is data applicable for the Gloas release of the beacon chain.
 	DataVersionGloas
+	// DataVersionHeze is data applicable for the Heze release of the beacon chain.
+	DataVersionHeze
+	// DataVersionIzar is data applicable for the Izar release of the beacon chain, which moves validator signatures
+	// from BLS to leanXMSS.
+	DataVersionIzar
 )
 
 var dataVersionStrings = [...]string{
@@ -52,6 +57,8 @@ var dataVersionStrings = [...]string{
 	"electra",
 	"fulu",
 	"gloas",
+	"heze",
+	"izar",
 }
 
 var dataVersionMap = map[string]DataVersion{
@@ -63,6 +70,8 @@ var dataVersionMap = map[string]DataVersion{
 	`"electra"`:   DataVersionElectra,
 	`"fulu"`:      DataVersionFulu,
 	`"gloas"`:     DataVersionGloas,
+	`"heze"`:      DataVersionHeze,
+	`"izar"`:      DataVersionIzar,
 }
 
 // MarshalJSON implements json.Marshaler.
