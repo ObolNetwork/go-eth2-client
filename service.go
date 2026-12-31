@@ -20,6 +20,7 @@ import (
 
 	"github.com/attestantio/go-eth2-client/api"
 	apiv1 "github.com/attestantio/go-eth2-client/api/v1"
+	apiv1izar "github.com/attestantio/go-eth2-client/api/v1/izar"
 	"github.com/attestantio/go-eth2-client/spec"
 	"github.com/attestantio/go-eth2-client/spec/altair"
 	"github.com/attestantio/go-eth2-client/spec/capella"
@@ -849,6 +850,56 @@ type ExecutionPayloadBidSubmitter interface {
 	SubmitExecutionPayloadBid(ctx context.Context,
 		opts *api.SubmitExecutionPayloadBidOpts,
 	) error
+}
+
+// IzarValidatorsProvider is the interface for providing Izar validators, whose public keys are leanXMSS keys.
+type IzarValidatorsProvider interface {
+	// IzarValidators provides the Izar validators, with their balance and status, for the given options.
+	IzarValidators(ctx context.Context,
+		opts *api.IzarValidatorsOpts,
+	) (
+		*api.Response[map[phase0.ValidatorIndex]*apiv1izar.Validator],
+		error,
+	)
+}
+
+// IzarAttesterDutiesProvider is the interface for providing Izar attester duties.
+type IzarAttesterDutiesProvider interface {
+	// IzarAttesterDuties obtains Izar attester duties.
+	IzarAttesterDuties(ctx context.Context,
+		opts *api.AttesterDutiesOpts,
+	) (
+		*api.Response[[]*apiv1izar.AttesterDuty],
+		error,
+	)
+}
+
+// IzarProposerDutiesProvider is the interface for providing Izar proposer duties.
+type IzarProposerDutiesProvider interface {
+	// IzarProposerDuties obtains Izar proposer duties.
+	IzarProposerDuties(ctx context.Context,
+		opts *api.ProposerDutiesOpts,
+	) (
+		*api.Response[[]*apiv1izar.ProposerDuty],
+		error,
+	)
+}
+
+// IzarPTCDutiesProvider is the interface for providing Izar payload timeliness committee duties.
+type IzarPTCDutiesProvider interface {
+	// IzarPTCDuties obtains Izar payload timeliness committee duties.
+	IzarPTCDuties(ctx context.Context,
+		opts *api.PTCDutiesOpts,
+	) (
+		*api.Response[[]*apiv1izar.PTCDuty],
+		error,
+	)
+}
+
+// IzarAttestationsSubmitter is the interface for submitting Izar attestations.
+type IzarAttestationsSubmitter interface {
+	// SubmitIzarAttestations submits Izar single attestations.
+	SubmitIzarAttestations(ctx context.Context, opts *api.SubmitIzarAttestationsOpts) error
 }
 
 // PTCDutiesProvider is the interface for providing payload timeliness committee duties.
