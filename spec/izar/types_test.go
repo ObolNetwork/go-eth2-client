@@ -129,3 +129,32 @@ func TestSingleAttestationJSON(t *testing.T) {
 	noSignature := input[:strings.Index(input, `,"signature"`)] + "}"
 	require.ErrorContains(t, json.Unmarshal([]byte(noSignature), &attestation), "signature missing")
 }
+
+// TestValidatorJSONPrysm decodes Prysm's record (orb-devnet-2): no version, an extra withdrawal_credentials, a bare
+// 40-byte key. The version stays unknown and is not written back.
+func TestValidatorJSONPrysm(t *testing.T) {
+	const prysm = `{"pubkey":"0x43f7a92aa152f066bdfb4fe17751912a90a174077adfce3bbb7ce7fed8803fd3a534e855f27889e3",` +
+		`"withdrawal_credentials":"0x010000000000000000000000454b0ea7d8ad3c56d0cf2e44ed97b2feab4d7af2",` +
+		`"effective_balance":"2033000000000","slashed":false,"activation_eligibility_epoch":"0","activation_epoch":"0",` +
+		`"exit_epoch":"18446744073709551615","withdrawable_epoch":"18446744073709551615",` +
+		`"vrf_root":"0xf1ee2f03a0db3e75fac832683e2b5da09a30522f6bf5a07d9c2843712c440ccb7f75cbd7728f739a",` +
+		`"execution_address":"0x454b0ea7d8ad3c56d0cf2e44ed97b2feab4d7af2","max_effective_balance":"8192000000000"}`
+
+	var validator izar.Validator
+	require.NoError(t, json.Unmarshal([]byte(prysm), &validator))
+	require.Nil(t, validator.Version)
+	require.Equal(t, "0x43f7a92aa152f066bdfb4fe17751912a90a174077adfce3bbb7ce7fed8803fd3a534e855f27889e3", validator.PublicKey.String())
+
+	out, err := json.Marshal(&validator)
+	require.NoError(t, err)
+	require.NotContains(t, string(out), `"version"`)
+
+	var withVersion map[string]any
+	require.NoError(t, json.Unmarshal([]byte(prysm), &withVersion))
+	withVersion["version"] = "3"
+	input, err := json.Marshal(withVersion)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(input, &validator))
+	require.NotNil(t, validator.Version)
+	require.Equal(t, uint8(3), *validator.Version)
+}

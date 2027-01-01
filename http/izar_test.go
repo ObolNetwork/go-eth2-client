@@ -41,23 +41,11 @@ type izarRequest struct {
 	version string
 }
 
-// izarTestServer serves the orb-devnet-1 captures in testdata/izar and records the requests to Izar routes.
+// izarTestServer serves the orb-devnet-1 captures in testdata/izar (Silver) and records the requests to Izar routes.
 func izarTestServer(t *testing.T) (client.Service, func() []izarRequest) {
 	t.Helper()
 
-	var (
-		mu       sync.Mutex
-		requests []izarRequest
-	)
-
-	file := func(name string) []byte {
-		data, err := os.ReadFile(filepath.Join("testdata", "izar", name))
-		require.NoError(t, err)
-
-		return data
-	}
-
-	routes := map[string]string{
+	return izarCaptureServer(t, "izar", "Silver/v0.1.0-alpha.27", "80", map[string]string{
 		"/eth/v1/config/spec":                   "spec.json",
 		"/eth/v1/beacon/genesis":                "genesis.json",
 		"/eth/v1/config/fork_schedule":          "fork_schedule.json",
@@ -66,18 +54,36 @@ func izarTestServer(t *testing.T) (client.Service, func() []izarRequest) {
 		"/eth/v2/validator/duties/proposer/2":   "proposer_duties_v2_e2.json",
 		"/eth/v1/validator/duties/ptc/2":        "ptc_duties_e2.json",
 		"/eth/v2/beacon/pool/attestations":      "",
+	})
+}
+
+// izarCaptureServer serves the captures in testdata/<dir> at the routes, as the beacon node of the version string
+// with the head slot, and records the POST requests.
+func izarCaptureServer(t *testing.T, dir, nodeVersion, headSlot string, routes map[string]string) (client.Service, func() []izarRequest) {
+	t.Helper()
+
+	var (
+		mu       sync.Mutex
+		requests []izarRequest
+	)
+
+	file := func(name string) []byte {
+		data, err := os.ReadFile(filepath.Join("testdata", dir, name))
+		require.NoError(t, err)
+
+		return data
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/eth/v1/node/syncing":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"data":{"head_slot":"80","sync_distance":"0","is_optimistic":false,"is_syncing":false}}`))
+			_, _ = w.Write([]byte(`{"data":{"head_slot":"` + headSlot + `","sync_distance":"0","is_optimistic":false,"is_syncing":false}}`))
 
 			return
 		case "/eth/v1/node/version":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"data":{"version":"Silver/v0.1.0-alpha.27"}}`))
+			_, _ = w.Write([]byte(`{"data":{"version":"` + nodeVersion + `"}}`))
 
 			return
 		}
@@ -241,4 +247,86 @@ func TestSubmitIzarAttestations(t *testing.T) {
 
 	err = service.(client.IzarAttestationsSubmitter).SubmitIzarAttestations(t.Context(), &api.SubmitIzarAttestationsOpts{})
 	require.ErrorIs(t, err, client.ErrInvalidOptions)
+}
+
+// izarPrysmServer serves the orb-devnet-2 captures in testdata/izar-orb2, from a Prysm v7.5.0 beacon node.
+func izarPrysmServer(t *testing.T) (client.Service, func() []izarRequest) {
+	t.Helper()
+
+	return izarCaptureServer(t, "izar-orb2", "Prysm/v7.5.0-4d5752b (linux amd64)", "1472", map[string]string{
+		"/eth/v1/config/spec":                        "spec.json",
+		"/eth/v1/beacon/genesis":                     "genesis.json",
+		"/eth/v1/config/fork_schedule":               "fork_schedule.json",
+		"/eth/v1/beacon/states/finalized/validators": "validators_prysm.json",
+		"/eth/v1/beacon/states/head/validators":      "validators_by_index_prysm.json",
+		"/eth/v1/validator/duties/attester/46":       "attester_duties_e46.json",
+		"/eth/v2/validator/duties/proposer/46":       "proposer_duties_e46.json",
+		"/eth/v1/validator/duties/ptc/46":            "ptc_duties_e46.json",
+		"/eth/v1/validator/attestation_data":         "attestation_data_s1472.json",
+	})
+}
+
+// TestIzarPrysm decodes a Prysm beacon node's answers on orb-devnet-2: validator records without `version` and with
+// `withdrawal_credentials`, bare 40-byte keys, duties, attestation data, the spec and the fork schedule.
+func TestIzarPrysm(t *testing.T) {
+	service, _ := izarPrysmServer(t)
+	ctx := t.Context()
+
+	spec, err := service.(client.SpecProvider).Spec(ctx, &api.SpecOpts{})
+	require.NoError(t, err)
+	require.Equal(t, uint64(0), spec.Data["IZAR_FORK_EPOCH"])
+	require.Equal(t, phase0.Version{0xa0, 0x33, 0x50, 0x60}, spec.Data["IZAR_FORK_VERSION"])
+
+	schedule, err := service.(client.ForkScheduleProvider).ForkSchedule(ctx, &api.ForkScheduleOpts{})
+	require.NoError(t, err)
+	require.Len(t, schedule.Data, 10)
+	require.Equal(t, phase0.Version{0xa0, 0x33, 0x50, 0x60}, schedule.Data[9].CurrentVersion)
+
+	key := testXMSSKey(t, "0x43f7a92aa152f066bdfb4fe17751912a90a174077adfce3bbb7ce7fed8803fd3a534e855f27889e3")
+	vals, err := service.(client.IzarValidatorsProvider).IzarValidators(ctx, &api.IzarValidatorsOpts{
+		State:   "finalized",
+		PubKeys: []izar.XMSSPubKey{key},
+	})
+	require.NoError(t, err)
+	require.Len(t, vals.Data, 1)
+	v := vals.Data[38312]
+	require.NotNil(t, v)
+	require.Equal(t, key, v.Validator.PublicKey)
+	require.Nil(t, v.Validator.Version, "Prysm sends no version")
+	require.Equal(t, uint64(2033000000000), uint64(v.Validator.EffectiveBalance))
+	require.Equal(t, uint64(8192000000000), uint64(v.Validator.MaxEffectiveBalance))
+	require.Equal(t, "0xf1ee2f03a0db3e75fac832683e2b5da09a30522f6bf5a07d9c2843712c440ccb7f75cbd7728f739a", v.Validator.VRFRoot.String())
+
+	head, err := service.(client.IzarValidatorsProvider).IzarValidators(ctx, &api.IzarValidatorsOpts{
+		State:   "head",
+		Indices: []phase0.ValidatorIndex{0},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "0xf710a41ebf2c07f843a397a889ef33447e14765bca08aa6791352699945ce60dcc9776785c62dfb0", head.Data[0].Validator.PublicKey.String())
+
+	attesters, err := service.(client.IzarAttesterDutiesProvider).IzarAttesterDuties(ctx, &api.AttesterDutiesOpts{
+		Epoch:   46,
+		Indices: []phase0.ValidatorIndex{50, 51},
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, attesters.Data)
+	require.Equal(t, "0x37cdf5ab9a1a99d96bd685099ba7547890dd5575a76ba5febca1ae992c3f3d91068c7e53cdd44f96", attesters.Data[0].PubKey.String())
+	require.Equal(t, phase0.Slot(1495), attesters.Data[0].Slot)
+
+	proposers, err := service.(client.IzarProposerDutiesProvider).IzarProposerDuties(ctx, &api.ProposerDutiesOpts{Epoch: 46})
+	require.NoError(t, err)
+	require.Len(t, proposers.Data, 32)
+	require.Equal(t, phase0.Slot(1472), proposers.Data[0].Slot)
+
+	ptc, err := service.(client.IzarPTCDutiesProvider).IzarPTCDuties(ctx, &api.PTCDutiesOpts{
+		Epoch:   46,
+		Indices: []phase0.ValidatorIndex{50, 51},
+	})
+	require.NoError(t, err)
+	require.Empty(t, ptc.Data)
+
+	data, err := service.(client.AttestationDataProvider).AttestationData(ctx, &api.AttestationDataOpts{Slot: 1472})
+	require.NoError(t, err)
+	require.Equal(t, phase0.Epoch(46), data.Data.Target.Epoch)
+	require.Equal(t, phase0.Epoch(45), data.Data.Source.Epoch)
 }

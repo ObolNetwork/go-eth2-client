@@ -26,7 +26,9 @@ import (
 // Validator is the Izar validator record: a leanXMSS public key and VRF root, and an execution address in place of
 // withdrawal credentials.
 type Validator struct {
-	Version                    uint8
+	// Version is the validator's record version (3 for a leanXMSS validator; 0, 1 and 2 for a legacy validator on a
+	// chain that crossed into Izar). Nil when the beacon node omits it, as Prysm does.
+	Version                    *uint8
 	PublicKey                  XMSSPubKey
 	VRFRoot                    VRFRoot
 	ExecutionAddress           bellatrix.ExecutionAddress
@@ -39,15 +41,15 @@ type Validator struct {
 	WithdrawableEpoch          phase0.Epoch
 }
 
-// validatorFields are the fields a validator record must carry.
+// validatorFields are the fields a validator record must carry. `version` is optional: Prysm omits it.
 var validatorFields = []string{
-	"version", "pubkey", "vrf_root", "execution_address", "max_effective_balance", "effective_balance", "slashed",
+	"pubkey", "vrf_root", "execution_address", "max_effective_balance", "effective_balance", "slashed",
 	"activation_eligibility_epoch", "activation_epoch", "exit_epoch", "withdrawable_epoch",
 }
 
 // validatorJSON is the spec representation of the struct.
 type validatorJSON struct {
-	Version                    string                     `json:"version"`
+	Version                    *string                    `json:"version,omitempty"`
 	PublicKey                  XMSSPubKey                 `json:"pubkey"`
 	VRFRoot                    VRFRoot                    `json:"vrf_root"`
 	ExecutionAddress           bellatrix.ExecutionAddress `json:"execution_address"`
@@ -60,10 +62,16 @@ type validatorJSON struct {
 	WithdrawableEpoch          string                     `json:"withdrawable_epoch"`
 }
 
-// MarshalJSON implements json.Marshaler. It writes the 40-byte public key.
+// MarshalJSON implements json.Marshaler. It writes the 40-byte public key, and the version only when known.
 func (v *Validator) MarshalJSON() ([]byte, error) {
+	var version *string
+	if v.Version != nil {
+		formatted := strconv.FormatUint(uint64(*v.Version), 10)
+		version = &formatted
+	}
+
 	return json.Marshal(&validatorJSON{
-		Version:                    strconv.FormatUint(uint64(v.Version), 10),
+		Version:                    version,
 		PublicKey:                  v.PublicKey,
 		VRFRoot:                    v.VRFRoot,
 		ExecutionAddress:           v.ExecutionAddress,
@@ -77,7 +85,8 @@ func (v *Validator) MarshalJSON() ([]byte, error) {
 	})
 }
 
-// UnmarshalJSON implements json.Unmarshaler. The public key may be 40 bytes or zero-padded to 48.
+// UnmarshalJSON implements json.Unmarshaler. The public key may be 40 bytes or zero-padded to 48 (Silver); the version
+// may be absent and unknown fields (Prysm's withdrawal_credentials) are ignored.
 func (v *Validator) UnmarshalJSON(input []byte) error {
 	var data map[string]json.RawMessage
 	if err := json.Unmarshal(input, &data); err != nil {
@@ -95,12 +104,17 @@ func (v *Validator) UnmarshalJSON(input []byte) error {
 		return errors.Wrap(err, "invalid JSON")
 	}
 
-	version, err := strconv.ParseUint(raw.Version, 10, 8)
-	if err != nil {
-		return errors.Wrap(err, "invalid value for version")
+	v.Version = nil
+	if raw.Version != nil {
+		version, err := strconv.ParseUint(*raw.Version, 10, 8)
+		if err != nil {
+			return errors.Wrap(err, "invalid value for version")
+		}
+
+		parsed := uint8(version)
+		v.Version = &parsed
 	}
 
-	v.Version = uint8(version)
 	v.PublicKey = raw.PublicKey
 	v.VRFRoot = raw.VRFRoot
 	v.ExecutionAddress = raw.ExecutionAddress
